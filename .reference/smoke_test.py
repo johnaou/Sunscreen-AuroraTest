@@ -1,3 +1,5 @@
+"Test everything works"
+
 from datetime import datetime
 import torch
 from aurora import AuroraSmallPretrained, Batch, Metadata
