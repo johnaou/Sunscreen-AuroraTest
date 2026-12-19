@@ -97,8 +97,8 @@ held-out score is the closest proxy for "how good is it where we deploy".
 | Step | Work | Gate / deliverable |
 |---|---|---|
 | A0 | Benchmark, station list, obs archive | ✅ `norcal.py`, `build_obs.py` |
-| A1 | Multi-station scoring + climatology / persistence baselines | ✅ `bench.py`, `baselines.py` (full table once obs download finishes) |
-| A2 | **Aurora 1.5** end-to-end (untuned → calibration → LoRA) | Hindcast pipeline built and tested locally (`hindcast.py`, `slurm/`); next: FarmShare smoke test |
+| A1 | Multi-station scoring + baselines: climatology, persistence, HRRR, GFS | ✅ `bench.py`, `baselines.py`; `nwp_baseline.py` built and tested, full download pending (~30 GB per split; run on FarmShare CPU) |
+| A2 | **Aurora 1.5** end-to-end (untuned → calibration → LoRA) | Hindcast, MOS and LoRA fine-tune code built and tested locally (`hindcast.py`, `calibrate.py`, `finetune_aurora.py`); next: FarmShare smoke test |
 | A3 | **AIFS**, then **WeatherNext 2-mini** | Global-model comparison |
 | A4 | **StormCast**, then **Prithvi WxC** | Regional-model comparison |
 | A5 | *(optional)* Vernier fine-tune | Downscaler reference |
@@ -190,5 +190,7 @@ adapter → encoder only → full).
 | `points.py` | Grid → station bilinear interpolation |
 | `hindcast.py` | Aurora 1.5 hindcasts → point forecasts; one file per init, resumable, shardable |
 | `calibrate.py` | Calibration floor: per-station ridge MOS (pooled + borrowed climatology at held-out stations) |
-| `slurm/` | `smoke.sbatch`, `hindcast.sbatch` (8-shard array, ≤ 4 GPUs at once) |
+| `nwp_baseline.py` | HRRR / GFS operational baselines (dynamical.org Zarr; HRRR grid-relative winds rotated ~15° to earth-relative) |
+| `finetune_aurora.py` | Aurora 1.5 LoRA fine-tune: station-MSE loss on (u, v), push-forward through 6 h steps, val-year early stop (`best.pt`), resumable |
+| `slurm/` | `smoke.sbatch`, `hindcast.sbatch` (8-shard array, ≤ 4 GPUs at once), `finetune.sbatch` (1 GPU, re-submit to resume), `nwp.sbatch` (CPU partition) |
 | `checks/` | Tests for each module |

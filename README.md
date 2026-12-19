@@ -27,7 +27,9 @@ See [PROJECT_PLAN.md](PROJECT_PLAN.md) for the full plan and the v1 findings.
 | `points.py` | Bilinear interpolation of any lat/lon grid to the stations |
 | `hindcast.py` | Aurora 1.5 hindcasts at every station → benchmark point forecasts (resumable, shardable) |
 | `calibrate.py` | The calibration floor: per-station ridge MOS on any model's forecasts (pooled at held-out stations) |
-| `slurm/` | FarmShare job scripts: `smoke.sbatch` (2 forecasts, timed), `hindcast.sbatch` (job array) |
+| `nwp_baseline.py` | Operational baselines: NOAA HRRR (3 km) and GFS (0.25°) from dynamical.org Zarr, HRRR winds rotated to earth-relative |
+| `finetune_aurora.py` | LoRA fine-tune of Aurora 1.5 on training-station winds (push-forward, val early-stop, resumable) |
+| `slurm/` | FarmShare job scripts: `smoke.sbatch` (2 forecasts, timed), `hindcast.sbatch` (job array), `finetune.sbatch`, `nwp.sbatch` (CPU) |
 | `docs/NorCal_Wind_Primer.pdf` | Background primer on every concept in the project (sources in `docs/primer_src/`) |
 | `checks/` | Tests for each module |
 | `.reference/` | The original v1 Test 1–3 scripts, kept for reference |
@@ -37,9 +39,12 @@ See [PROJECT_PLAN.md](PROJECT_PLAN.md) for the full plan and the v1 findings.
 ```bash
 python hindcast.py --prefetch          # login node: cache checkpoint + static, test ERA5 access
 mkdir -p logs && sbatch slurm/smoke.sbatch           # 2 forecasts on one L40S, timed
+SPLIT=val sbatch slurm/nwp.sbatch                    # HRRR + GFS baselines (CPU partition)
 SPLIT=val sbatch slurm/hindcast.sbatch               # then the full 2025 year (re-submit to resume)
-python bench.py data/forecasts/aurora15/*/*.csv.gz data/forecasts/*.csv.gz --split val
+python bench.py data/forecasts/{aurora15,hrrr,gfs}/*/*.csv.gz data/forecasts/*.csv.gz --split val
 python calibrate.py 'data/forecasts/aurora15/*/*.csv.gz' --fit-split val --apply-split test   # MOS floor
+sbatch slurm/finetune.sbatch                         # LoRA fine-tune (re-submit to resume)
+SPLIT=test sbatch slurm/hindcast.sbatch --lora $SCRATCH/aurora_lora/best.pt --label aurora15_lora
 ```
 
 ## Setup

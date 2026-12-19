@@ -84,3 +84,15 @@ def bilinear_weights(lat: np.ndarray, lon360: np.ndarray,
     ix0, ix1 = ix0 % len(lon360), ix1 % len(lon360)
 
     return PointWeights(iy0, iy1, ix0, ix1, wy, wx)
+
+
+def axis_weights(y_axis: np.ndarray, x_axis: np.ndarray, pt_y, pt_x) -> PointWeights:
+    """Weights for points on any regular, NON-periodic grid with 1-D axes.
+
+    For grids that are not global lat/lon: HRRR's Lambert conformal x/y in
+    metres, or a regional lat/lon cut-out (signed longitudes, no seam).
+    Either axis may ascend or descend.
+    """
+    iy0, iy1, wy = _bracket(np.asarray(y_axis, dtype=float), np.asarray(pt_y, dtype=float))
+    ix0, ix1, wx = _bracket(np.asarray(x_axis, dtype=float), np.asarray(pt_x, dtype=float))
+    return PointWeights(iy0, iy1, ix0, ix1, wy, wx)

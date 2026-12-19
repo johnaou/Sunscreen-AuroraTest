@@ -85,7 +85,7 @@ def as_utc(t) -> datetime:
 
 # -------------------------------------------------------- model (GPU) part --
 
-def run_init(model, source, static, init: datetime, stations, lead_step: int, device: str):
+def run_init(model, source, static, init: datetime, stations, lead_step: int, device: str, label=MODEL_LABEL):
     """One forecast. Returns (rows, seconds fetching, seconds in the model)."""
     import torch
     from aurora import rollout
@@ -116,18 +116,26 @@ def run_init(model, source, static, init: datetime, stations, lead_step: int, de
                                            pred.metadata.lon.cpu().numpy(), pts_lat, pts_lon)
             u = pred.surf_vars["10u"][0, 0].float().cpu().numpy()
             v = pred.surf_vars["10v"][0, 0].float().cpu().numpy()
-            rows.extend(step_rows(weights.apply(u), weights.apply(v), stations, init, valid))
+            rows.extend(step_rows(weights.apply(u), weights.apply(v), stations, init, valid, label))
     if device.startswith("cuda"):
         torch.cuda.synchronize()
     return rows, t_fetch, time.time() - t1
 
 
-def load_model(device: str, autocast: bool = False):
+def load_model(device: str, full_precision: bool = False, lora: str | None = None):
     import torch
     from aurora import AuroraV1p5
-    # autocast runs the backbone in bf16: much less GPU memory, tiny accuracy
-    # cost. Off by default; turn it on only if the full-precision run OOMs.
-    model = AuroraV1p5(autocast=autocast)
+    if lora:
+        # A fine-tuned adapter from finetune_aurora.py on top of the released weights.
+        from finetune_aurora import build_lora_model, load_lora
+        model = build_lora_model(device)
+        load_lora(model, lora)
+        return model.eval()
+    # Aurora 1.5's own default runs the backbone under float16 autocast (with
+    # fp16-safe attention). Keep it: that is the configuration Microsoft ships
+    # and evaluates. --no-autocast forces float32 for comparison, at roughly
+    # double the activation memory.
+    model = AuroraV1p5(autocast=False) if full_precision else AuroraV1p5()
     model.load_checkpoint()  # package default: ikwessel/aurora-1.5 (the docs' repo is wrong)
     model.eval().to(device)
     if device.startswith("cuda"):
@@ -167,8 +175,11 @@ def main():
                     help="K/N: take every N-th init of the schedule starting at K, skipping done ones (Slurm job arrays)")
     ap.add_argument("--time-budget-min", type=float,
                     help="stop starting new inits after this many minutes (set below the Slurm limit)")
-    ap.add_argument("--autocast", action="store_true",
-                    help="bf16 backbone to save GPU memory (use if the default runs out of memory)")
+    ap.add_argument("--lora", help="LoRA adapter (best.pt from finetune_aurora.py) to apply")
+    ap.add_argument("--label", default=MODEL_LABEL,
+                    help="model name in the output and its folder (e.g. aurora15_lora)")
+    ap.add_argument("--no-autocast", action="store_true",
+                    help="force float32 (Aurora 1.5's default is float16 autocast; this needs more memory)")
     ap.add_argument("--dry-run", action="store_true", help="list the schedule and exit")
     ap.add_argument("--prefetch", action="store_true",
                     help="download the checkpoint and static fields and test ERA5 access, then exit "
@@ -181,17 +192,17 @@ def main():
 
     stations = read_stations(args.stations)
     sched = init_schedule(args.split)
-    pending = [t for t in sched if not os.path.exists(out_path(args.out_dir, t))]
+    pending = [t for t in sched if not os.path.exists(out_path(args.out_dir, t, args.label))]
     # Shard the FIXED schedule, then drop what is done. Sharding the pending
     # list instead would let array tasks that start at different times (and so
     # see different pending lists) overlap or skip inits.
     k, n = (int(x) for x in args.shard.split("/"))
-    mine = [t for t in sched[k::n] if not os.path.exists(out_path(args.out_dir, t))]
+    mine = [t for t in sched[k::n] if not os.path.exists(out_path(args.out_dir, t, args.label))]
     print(f"{args.split}: {len(sched)} inits, {len(sched) - len(pending)} done, "
           f"{len(pending)} pending, this shard ({k}/{n}) takes {len(mine)}", flush=True)
     if args.dry_run:
         for t in mine[:10]:
-            print("  ", t.isoformat(), "->", out_path(args.out_dir, t))
+            print("  ", t.isoformat(), "->", out_path(args.out_dir, t, args.label))
         if len(mine) > 10:
             print(f"   ... and {len(mine) - 10} more")
         return
@@ -200,7 +211,7 @@ def main():
 
     from era5_v1p5 import make_source, load_static
     start = time.time()
-    model = load_model(args.device, args.autocast)
+    model = load_model(args.device, args.no_autocast, args.lora)
     static = load_static(model.static_vars)
     source = make_source(args.source)
     print(f"model + static + source ready in {time.time() - start:.0f} s (source: {args.source})", flush=True)
@@ -213,8 +224,9 @@ def main():
             break
         try:
             t_init = time.time()
-            rows, t_fetch, t_model = run_init(model, source, static, t, stations, args.lead_step, args.device)
-            write_points(rows, out_path(args.out_dir, t))
+            rows, t_fetch, t_model = run_init(model, source, static, t, stations, args.lead_step,
+                                              args.device, args.label)
+            write_points(rows, out_path(args.out_dir, t, args.label))
             per_init.append(time.time() - t_init)
             done += 1
             print(f"{t:%Y-%m-%d %HZ}  {len(rows)} rows  fetch {t_fetch:5.1f} s  model {t_model:5.1f} s", flush=True)

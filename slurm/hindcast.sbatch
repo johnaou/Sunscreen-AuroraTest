@@ -26,4 +26,4 @@ export HF_HOME=${HF_HOME:-/scratch/users/$USER/hf}
 echo "node $(hostname)   task ${SLURM_ARRAY_TASK_ID}/${SLURM_ARRAY_TASK_COUNT}   split ${SPLIT:-val}   $(date -u)"
 python hindcast.py --split "${SPLIT:-val}" --device cuda \
     --shard "${SLURM_ARRAY_TASK_ID}/${SLURM_ARRAY_TASK_COUNT}" \
-    --time-budget-min 225
+    --time-budget-min 225 "$@"
