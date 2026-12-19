@@ -11,3 +11,7 @@ cfgrib==0.9.15.1         # read NCAR RDA HRES GRIB (Test 1)
 eccodes==2.47.0          # GRIB backend for cfgrib
 requests==2.34.2         # download HRES files from NCAR RDA (Test 1)
 huggingface_hub==1.23.0  # model checkpoints + static pickles
+
+# Reading ERA5 straight from Google Cloud (ARCO-ERA5), for hindcast.py
+gcsfs==2026.12.0
+zarr==3.4.2

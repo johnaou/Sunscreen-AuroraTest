@@ -21,10 +21,26 @@ See [PROJECT_PLAN.md](PROJECT_PLAN.md) for the full plan and the v1 findings.
 | `score.py` | Healdsburg metrics: circular direction MAE/bias, speed MAE/bias, vector RMSE |
 | `bench.py` | Scores any model's point forecasts on the benchmark (by station group × season, with CIs) |
 | `baselines.py` | Climatology and 24 h persistence: the floor every model must beat |
-| `era5.py` | ERA5 download and Aurora batch builder |
-| `forecast.py` | Aurora rollout → forecast CSV |
+| `era5.py` | ERA5 download from the Copernicus CDS (v1 Aurora 0.25° batch builder) |
+| `forecast.py` | v1 single-site Aurora rollout → forecast CSV |
+| `era5_v1p5.py` | ERA5 → Aurora 1.5 input batch, from ARCO-ERA5 (Google Cloud) or the CDS |
+| `points.py` | Bilinear interpolation of any lat/lon grid to the stations |
+| `hindcast.py` | Aurora 1.5 hindcasts at every station → benchmark point forecasts (resumable, shardable) |
+| `calibrate.py` | The calibration floor: per-station ridge MOS on any model's forecasts (pooled at held-out stations) |
+| `slurm/` | FarmShare job scripts: `smoke.sbatch` (2 forecasts, timed), `hindcast.sbatch` (job array) |
+| `docs/NorCal_Wind_Primer.pdf` | Background primer on every concept in the project (sources in `docs/primer_src/`) |
 | `checks/` | Tests for each module |
 | `.reference/` | The original v1 Test 1–3 scripts, kept for reference |
+
+## On FarmShare
+
+```bash
+python hindcast.py --prefetch          # login node: cache checkpoint + static, test ERA5 access
+mkdir -p logs && sbatch slurm/smoke.sbatch           # 2 forecasts on one L40S, timed
+SPLIT=val sbatch slurm/hindcast.sbatch               # then the full 2025 year (re-submit to resume)
+python bench.py data/forecasts/aurora15/*/*.csv.gz data/forecasts/*.csv.gz --split val
+python calibrate.py 'data/forecasts/aurora15/*/*.csv.gz' --fit-split val --apply-split test   # MOS floor
+```
 
 ## Setup
 

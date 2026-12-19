@@ -98,7 +98,7 @@ held-out score is the closest proxy for "how good is it where we deploy".
 |---|---|---|
 | A0 | Benchmark, station list, obs archive | ✅ `norcal.py`, `build_obs.py` |
 | A1 | Multi-station scoring + climatology / persistence baselines | ✅ `bench.py`, `baselines.py` (full table once obs download finishes) |
-| A2 | **Aurora 1.5** end-to-end (untuned → calibration → LoRA) | Validates the whole protocol on the model we know |
+| A2 | **Aurora 1.5** end-to-end (untuned → calibration → LoRA) | Hindcast pipeline built and tested locally (`hindcast.py`, `slurm/`); next: FarmShare smoke test |
 | A3 | **AIFS**, then **WeatherNext 2-mini** | Global-model comparison |
 | A4 | **StormCast**, then **Prithvi WxC** | Regional-model comparison |
 | A5 | *(optional)* Vernier fine-tune | Downscaler reference |
@@ -186,4 +186,9 @@ adapter → encoder only → full).
 | `bench.py` | Benchmark scorer: point-forecast format, split/lead filters, common sample, groups, day-block bootstrap CIs |
 | `baselines.py` | Climatology (month × hour, train years) and 24 h persistence |
 | `era5.py`, `forecast.py` | ERA5 inputs and the Aurora rollout |
+| `era5_v1p5.py` | ERA5 → Aurora 1.5 batch; ARCO-ERA5 (final ERA5 to 2026-09-30, ERA5T to 2026-12-12) or CDS |
+| `points.py` | Grid → station bilinear interpolation |
+| `hindcast.py` | Aurora 1.5 hindcasts → point forecasts; one file per init, resumable, shardable |
+| `calibrate.py` | Calibration floor: per-station ridge MOS (pooled + borrowed climatology at held-out stations) |
+| `slurm/` | `smoke.sbatch`, `hindcast.sbatch` (8-shard array, ≤ 4 GPUs at once) |
 | `checks/` | Tests for each module |

@@ -1,0 +1,165 @@
+"""Hindcast pipeline checker -- run:  .venv/bin/python checks/check_05_hindcast.py
+
+Everything in the Aurora 1.5 hindcast pipeline except the model and the
+download, which are tested for real by the FarmShare smoke job:
+  * bilinear interpolation: exact on linear fields, descending latitude, the 0/360 seam
+  * the init schedule covers the split's valid period and nothing else
+  * rows come out in bench.py's format and round-trip through it
+  * build_batch lays out an Aurora 1.5 Batch correctly
+  * run_init's glue (weights from the CROPPED prediction grid, 36 h cut-off),
+    with a fake rollout and a fake ERA5 source
+"""
+import sys, os, tempfile
+from datetime import datetime, timedelta, timezone
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+import numpy as np
+
+import bench, hindcast, points
+
+passed = failed = 0
+
+def check(name, ok, detail=""):
+    global passed, failed
+    if ok:
+        passed += 1; print(f"  ok   {name}")
+    else:
+        failed += 1; print(f"  FAIL {name}" + (f"\n         {detail}" if detail else ""))
+
+UTC = timezone.utc
+LAT = np.arange(90, -90.01, -0.25)        # ERA5: 721 rows, DEScending
+LON = np.arange(0, 360, 0.25)              # 1440 columns, 0..359.75
+
+
+# ---------------------------------------------------------------- bilinear --
+print("\nbilinear_weights -- exact on linear fields")
+rng = np.random.default_rng(0)
+plat = rng.uniform(36.5, 42.0, 50)
+plon = rng.uniform(-124.5, -119.5, 50)
+w = points.bilinear_weights(LAT, LON, plat, plon)
+field = 2.0 * LAT[:, None] + 0.5 * LON[None, :]          # linear in lat and lon
+got = w.apply(field)
+want = 2.0 * plat + 0.5 * (plon % 360)
+check("linear field reproduced at 50 NorCal points", np.allclose(got, want, atol=1e-9),
+      f"max err {np.abs(got - want).max()}")
+w1 = points.bilinear_weights(LAT, LON, [38.5], [-122.75])
+check("a point on a grid node returns that node's value",
+      np.isclose(w1.apply(field)[0], field[np.argmin(abs(LAT - 38.5)), np.argmin(abs(LON - 237.25))]))
+ws = points.bilinear_weights(LAT, LON, [0.0], [-0.125])  # halfway between 359.75 and 0
+seam = np.zeros((len(LAT), len(LON))); seam[:, -1] = 10.0
+check("interpolates across the 0/360 seam", np.isclose(ws.apply(seam)[0], 5.0), f"got {ws.apply(seam)[0]}")
+try:
+    points.bilinear_weights(np.array([40.0, 39.0]), LON, [41.0], [-122.0]); ok = False
+except ValueError:
+    ok = True
+check("point outside the latitude range raises", ok)
+LATC = LAT[:-1]  # what rollout's crop leaves: 720 rows
+wc = points.bilinear_weights(LATC, LON, plat, plon)
+check("works on the cropped 720-row grid", np.allclose(wc.apply(field[:-1]), want, atol=1e-9))
+
+
+# ---------------------------------------------------------------- schedule --
+print("\ninit_schedule -- covers the split's valid period, 00Z and 12Z")
+s = hindcast.init_schedule("val")
+check("first init 2024-12-30 12Z (its +36 h is 1 Jan 2025 00Z)",
+      s[0] == datetime(2024, 12, 30, 12, tzinfo=UTC), f"got {s[0]}")
+check("last init 2025-12-31 00Z (12Z would only reach 2026 at +12 h)",
+      s[-1] == datetime(2025, 12, 31, 0, tzinfo=UTC), f"got {s[-1]}")
+check("only 00Z and 12Z", all(t.hour in (0, 12) for t in s))
+check("732 inits, 12 h apart", len(s) == 732 and all(b - a == timedelta(hours=12) for a, b in zip(s, s[1:])),
+      f"got {len(s)}")
+
+
+# -------------------------------------------------------------------- rows --
+print("\nstep_rows -- bench.py's format, round-trips")
+st = [{"station": "AAA", "lat": 38.0, "lon": -122.0}, {"station": "BBB", "lat": 39.0, "lon": -121.0}]
+init = datetime(2025, 7, 13, 12, tzinfo=UTC)
+rows = hindcast.step_rows([3.0, 0.0], [3.0, 0.0], st, init, init + timedelta(hours=24))
+check("one row per station", len(rows) == 2)
+check("south-westerly: u=v=3 -> 225 deg, 4.243 m/s",
+      rows[0]["dir_deg_from"] == 225.0 and abs(rows[0]["speed_ms"] - 4.243) < 1e-3, f"{rows[0]}")
+check("dead calm writes direction 0, not NaN", rows[1]["dir_deg_from"] == 0.0 and rows[1]["speed_ms"] == 0.0)
+check("lead 24", rows[0]["lead_hours"] == 24.0)
+with tempfile.TemporaryDirectory() as d:
+    p = hindcast.out_path(d, init)
+    check("path is <dir>/aurora15/<year>/<init>.csv.gz", p.endswith("aurora15/2025/2025-07-13T12.csv.gz"), p)
+    bench.write_points(rows, p)
+    back = bench.read_points(p)
+    check("round-trips through bench.read_points", len(back) == 2 and back[0]["lead_hours"] == 24.0
+          and back[0]["station"] == "AAA")
+
+
+# ------------------------------------------------------------- build_batch --
+print("\nbuild_batch -- Aurora 1.5 Batch layout (tiny synthetic grid)")
+import era5_v1p5 as E
+lat = np.arange(90, -90.1, -30.0); lon = np.arange(0, 360, 30.0)
+H, W = len(lat), len(lon)
+def state(val):
+    return ({k: np.full((H, W), val, np.float32) for k in E.SURF},
+            {k: np.full((len(E.PRESSURE_LEVELS), H, W), val, np.float32) for k in E.ATMOS})
+static = {"lsm": np.zeros((H, W), np.float32), "z": np.ones((H, W), np.float32)}
+t1 = datetime(2025, 7, 13, 12, tzinfo=UTC)
+b = E.build_batch(state(1.0), state(2.0), t1 - E.HISTORY, t1, lat, lon, static)
+check("all 18 surface inputs + insolation", set(b.surf_vars) == set(E.SURF) | {"insolation"},
+      f"{sorted(b.surf_vars)}")
+check("surface shape (1, 2, H, W)", tuple(b.surf_vars["10u"].shape) == (1, 2, H, W))
+check("history order: [t-6h, t]", float(b.surf_vars["2t"][0, 0, 0, 0]) == 1.0 and float(b.surf_vars["2t"][0, 1, 0, 0]) == 2.0)
+check("atmos shape (1, 2, 13, H, W)", tuple(b.atmos_vars["z"].shape) == (1, 2, 13, H, W))
+check("insolation shape (1, 2, H, W)", tuple(b.surf_vars["insolation"].shape) == (1, 2, H, W))
+check("metadata time is the init (naive UTC)", b.metadata.time[0] == datetime(2025, 7, 13, 12))
+check("levels are the 13 standard ones", b.metadata.atmos_levels == tuple(E.PRESSURE_LEVELS))
+# Read the declared variables off the constructor defaults: building the real
+# 1.3B-parameter model just to look at a tuple takes minutes on a laptop.
+import inspect
+from aurora import AuroraV1p5
+sig = inspect.signature(AuroraV1p5.__init__).parameters
+need = [v for v in sig["surf_vars"].default if v not in sig["output_only_surf_vars"].default]
+check("covers every input surf var AuroraV1p5 declares", set(need) <= set(b.surf_vars),
+      f"missing {set(need) - set(b.surf_vars)}")
+check("covers every atmos var AuroraV1p5 declares", set(sig["atmos_vars"].default) == set(b.atmos_vars))
+
+
+# ---------------------------------------------------------- run_init glue ---
+print("\nrun_init -- glue, with a fake rollout and source")
+import aurora, dataclasses, torch
+from aurora import Batch, Metadata
+
+class FakeSource:
+    lat, lon = LAT, LON
+    def fields(self, t):
+        return ({k: np.zeros((len(LAT), len(LON)), np.float32) for k in E.SURF},
+                {k: np.zeros((13, len(LAT), len(LON)), np.float32) for k in E.ATMOS})
+
+def fake_rollout(model, batch, steps, fine_lead_times=None):
+    base = batch.metadata.time[0]
+    leads = [6 * s + f for s in range(steps) for f in (fine_lead_times or [6])]
+    u = torch.from_numpy(np.broadcast_to(LATC[:, None], (len(LATC), len(LON))).copy())[None, None]  # u = latitude
+    v = torch.full_like(u, -2.0)
+    for L in leads + [42]:  # one step past 36 h, which must be cut off
+        yield Batch(surf_vars={"10u": u, "10v": v}, static_vars={}, atmos_vars={},
+                    metadata=Metadata(lat=torch.from_numpy(LATC.copy()), lon=torch.from_numpy(LON.copy()),
+                                      time=(base + timedelta(hours=L),), atmos_levels=(1000,)))
+
+class FakeModel:
+    variable_lead_time = True
+
+real_rollout, real_build = aurora.rollout, E.build_batch
+aurora.rollout = fake_rollout
+E.build_batch = lambda prev, now, tp, tn, la, lo, stat: Batch(
+    surf_vars={}, static_vars={}, atmos_vars={},
+    metadata=Metadata(lat=torch.zeros(1), lon=torch.zeros(1), time=(tn.replace(tzinfo=None),), atmos_levels=(1000,)))
+try:
+    rows, tf, tm = hindcast.run_init(FakeModel(), FakeSource(), {}, init, st, lead_step=1, device="cpu")
+finally:
+    aurora.rollout, E.build_batch = real_rollout, real_build
+leads = sorted({r["lead_hours"] for r in rows})
+check("hourly leads 1..36, nothing past 36", leads == [float(h) for h in range(1, 37)], f"{leads[:3]}..{leads[-3:]}")
+check("2 stations x 36 leads", len(rows) == 72, f"got {len(rows)}")
+r = next(r for r in rows if r["station"] == "AAA" and r["lead_hours"] == 12.0)
+want_u, want_v = 38.0, -2.0  # u = latitude of the station
+check("interpolated from the prediction grid (u = station latitude)",
+      abs(r["speed_ms"] - float(np.hypot(want_u, want_v))) < 1e-3, f"{r}")
+check("valid = init + lead", r["valid_time_utc"] == (init + timedelta(hours=12)).isoformat())
+
+print(f"\n{passed} passed, {failed} failed")
+sys.exit(1 if failed else 0)
