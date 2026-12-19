@@ -28,6 +28,7 @@ See [PROJECT_PLAN.md](PROJECT_PLAN.md) for the full plan and the v1 findings.
 | `hindcast.py` | Aurora 1.5 hindcasts at every station → benchmark point forecasts (resumable, shardable) |
 | `calibrate.py` | The calibration floor: per-station ridge MOS on any model's forecasts (pooled at held-out stations) |
 | `nwp_baseline.py` | Operational baselines: NOAA HRRR (3 km) and GFS (0.25°) from dynamical.org Zarr, HRRR winds rotated to earth-relative |
+| `report.py` | Leaderboard + figures (`reports/<split>/`): skill vs climatology, paired-bootstrap significance, season / lead / station-map figures |
 | `finetune_aurora.py` | LoRA fine-tune of Aurora 1.5 on training-station winds (push-forward, val early-stop, resumable) |
 | `slurm/` | FarmShare job scripts: `smoke.sbatch` (2 forecasts, timed), `hindcast.sbatch` (job array), `finetune.sbatch`, `nwp.sbatch` (CPU) |
 | `docs/NorCal_Wind_Primer.pdf` | Background primer on every concept in the project (sources in `docs/primer_src/`) |
@@ -43,6 +44,7 @@ SPLIT=val sbatch slurm/nwp.sbatch                    # HRRR + GFS baselines (CPU
 SPLIT=val sbatch slurm/hindcast.sbatch               # then the full 2025 year (re-submit to resume)
 python bench.py data/forecasts/{aurora15,hrrr,gfs}/*/*.csv.gz data/forecasts/*.csv.gz --split val
 python calibrate.py 'data/forecasts/aurora15/*/*.csv.gz' --fit-split val --apply-split test   # MOS floor
+python report.py 'data/forecasts/*/*/*.csv.gz' 'data/forecasts/*.csv.gz' --split val   # -> reports/val/README.md
 sbatch slurm/finetune.sbatch                         # LoRA fine-tune (re-submit to resume)
 SPLIT=test sbatch slurm/hindcast.sbatch --lora $SCRATCH/aurora_lora/best.pt --label aurora15_lora
 ```

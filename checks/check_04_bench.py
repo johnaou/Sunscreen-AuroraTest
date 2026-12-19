@@ -102,6 +102,32 @@ with tempfile.TemporaryDirectory() as d:
           ev and ev[0]["role"] == "heldout" and ev[0]["season"] == "DJF" and ev[0]["day"] == "2025-02-01",
           f"{ev[:1]}")
 
+    # load_pairs: one model spread over many files (one per init, as hindcast.py
+    # writes) must be scored on ALL of them, not just the last file read.
+    def mpt(vt, model, lead=24.0):
+        return {**pt(vt, 4.0, 210.0, lead=lead), "model": model}
+    f1 = bench.write_points([mpt(datetime(2025, 2, 1, h, tzinfo=UTC), "m1") for h in (5, 6)], os.path.join(d, "a.csv.gz"))
+    f2 = bench.write_points([mpt(datetime(2025, 2, 1, h, tzinfo=UTC), "m1") for h in (7, 8, 9)]
+                            + [mpt(datetime(2025, 2, 1, h, tzinfo=UTC), "m2") for h in (8, 9)], os.path.join(d, "b.csv.gz"))
+    lp = bench.load_pairs([f1, f2], "val", stations, obs_dir=d)
+    check("load_pairs merges a model across files", len(lp.get("m1", [])) == 5, f"{ {m: len(v) for m, v in lp.items()} }")
+    cs, n = bench.common_sample(lp)
+    check("common sample keeps only hours both models forecast", n == 2 and len(cs["m1"]) == 2 and len(cs["m2"]) == 2)
+
+    # Multi-lead models (hindcasts from successive inits) are also matched on
+    # lead: at 10Z, A has leads 12 and 24, B has 24 and 30 -> only lead 24 is
+    # scored for either. Climatology (no lead) keeps its one forecast at 10Z.
+    h10, h11 = datetime(2025, 2, 1, 10, tzinfo=UTC), datetime(2025, 2, 1, 11, tzinfo=UTC)
+    lp = {"A": bench.evaluate([pt(h10, 4, 210, lead=12.0), pt(h10, 4, 210, lead=24.0), pt(h11, 4, 210, lead=12.0)], "val", stations, obs_dir=d),
+          "B": bench.evaluate([pt(h10, 4, 210, lead=24.0), pt(h10, 4, 210, lead=30.0), pt(h11, 4, 210, lead=30.0)], "val", stations, obs_dir=d),
+          "clim": bench.evaluate([pt(h10, 4, 210, lead=None), pt(h11, 4, 210, lead=None)], "val", stations, obs_dir=d)}
+    cs, n = bench.common_sample(lp)
+    check("multi-lead models matched on lead too",
+          [p["lead_hours"] for p in cs["A"]] == [24.0] and [p["lead_hours"] for p in cs["B"]] == [24.0],
+          f"A {[p['lead_hours'] for p in cs['A']]} B {[p['lead_hours'] for p in cs['B']]}")
+    check("hour with no shared lead dropped for everyone (incl. climatology)",
+          n == 1 and len(cs["clim"]) == 1 and cs["clim"][0]["valid_time_utc"] == h10.isoformat())
+
 
 # ------------------------------------------------------------- baselines ---
 print("\nbaselines -- climatology and persistence")

@@ -15,3 +15,4 @@ huggingface_hub==1.23.0  # model checkpoints + static pickles
 # Reading ERA5 straight from Google Cloud (ARCO-ERA5), for hindcast.py
 gcsfs==2026.12.0
 zarr==3.4.2
+matplotlib==3.11.2

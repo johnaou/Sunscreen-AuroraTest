@@ -211,6 +211,52 @@ def _fmt(m, key, unit):
     return f"{v:6.1f} {unit} [{ci[0]:.1f}–{ci[1]:.1f}]" if ci else f"{v:6.1f} {unit}"
 
 
+def load_pairs(paths, split, stations, obs_dir="data/obs") -> dict:
+    """Point-forecast files -> {model: pairs}. A model may span many files
+    (one per init, as hindcast.py writes) and a file may hold many models."""
+    points = defaultdict(list)
+    for path in paths:
+        for p in read_points(path):
+            points[p["model"]].append(p)
+    return {m: evaluate(pts, split, stations, obs_dir) for m, pts in sorted(points.items())}
+
+
+def _key(p):
+    return p["station"], datetime.fromisoformat(p["valid_time_utc"])
+
+
+def common_sample(pairs_by_model):
+    """Keep only what EVERY model forecast, so all are scored on the same cases.
+
+    Compare like with like: persistence has no forecast after a calm hour, a
+    regional model covers fewer stations, a hindcast may be missing an init;
+    without this a model can look better just by skipping hard hours.
+
+    Two levels. Every model is cut to the (station, hour) pairs all of them
+    cover. Models that forecast an hour at SEVERAL leads (hindcasts from
+    successive inits) are also cut to the (station, hour, lead) triples they
+    all share; otherwise a model with more inits on disk would be scored on
+    extra lead/hour cases. Models with one forecast per hour (climatology, no
+    lead; persistence, always 24 h) match on station-hour only.
+    Returns (pairs_by_model, number of shared station-hours).
+    """
+    multi = [m for m, ps in pairs_by_model.items()
+             if len({p["lead_hours"] for p in ps if p["lead_hours"] is not None}) > 1]
+    hours = set.intersection(*[{_key(p) for p in ps} for ps in pairs_by_model.values()])
+    full = None
+    if len(multi) > 1:
+        full = set.intersection(*[{_key(p) + (p["lead_hours"],) for p in pairs_by_model[m] if _key(p) in hours}
+                                  for m in multi])
+        hours = {k[:2] for k in full}
+    out = {}
+    for m, ps in pairs_by_model.items():
+        if full is not None and m in multi:
+            out[m] = [p for p in ps if _key(p) + (p["lead_hours"],) in full]
+        else:
+            out[m] = [p for p in ps if _key(p) in hours]
+    return out, len(hours)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Score point forecasts on the NorCal benchmark.")
     ap.add_argument("forecasts", nargs="+", help="point-forecast CSVs (.csv or .csv.gz)")
@@ -224,23 +270,10 @@ def main():
     args = ap.parse_args()
 
     stations = read_stations(args.stations)
-    pairs_by_model = {}
-    for path in args.forecasts:
-        pts = read_points(path)
-        for model in sorted({p["model"] for p in pts}):
-            pairs_by_model[model] = evaluate([p for p in pts if p["model"] == model],
-                                             args.split, stations, args.obs_dir)
-
-    # Compare like with like: by default, score every model only on the
-    # (station, hour) pairs that ALL of them forecast. Persistence has no
-    # forecast after a calm hour, a regional model covers fewer stations, and
-    # so on; without this, a model can look better just by skipping hard hours.
+    pairs_by_model = load_pairs(args.forecasts, args.split, stations, args.obs_dir)
     if args.common and len(pairs_by_model) > 1:
-        keys = [{(p["station"], datetime.fromisoformat(p["valid_time_utc"])) for p in ps} for ps in pairs_by_model.values()]
-        shared = set.intersection(*keys)
-        pairs_by_model = {m: [p for p in ps if (p["station"], datetime.fromisoformat(p["valid_time_utc"])) in shared]
-                          for m, ps in pairs_by_model.items()}
-        print(f"common sample: {len(shared)} station-hours forecast by all "
+        pairs_by_model, n_shared = common_sample(pairs_by_model)
+        print(f"common sample: {n_shared} station-hours forecast by all "
               f"{len(pairs_by_model)} models (--no-common to score each on its own)")
 
     rows = table(pairs_by_model)

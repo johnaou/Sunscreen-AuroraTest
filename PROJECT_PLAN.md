@@ -191,6 +191,7 @@ adapter → encoder only → full).
 | `hindcast.py` | Aurora 1.5 hindcasts → point forecasts; one file per init, resumable, shardable |
 | `calibrate.py` | Calibration floor: per-station ridge MOS (pooled + borrowed climatology at held-out stations) |
 | `nwp_baseline.py` | HRRR / GFS operational baselines (dynamical.org Zarr; HRRR grid-relative winds rotated ~15° to earth-relative) |
+| `report.py` | Leaderboard + figures: MSE skill vs climatology, paired day-block bootstrap Δ (✔/✘), season / lead / per-station map |
 | `finetune_aurora.py` | Aurora 1.5 LoRA fine-tune: station-MSE loss on (u, v), push-forward through 6 h steps, val-year early stop (`best.pt`), resumable |
 | `slurm/` | `smoke.sbatch`, `hindcast.sbatch` (8-shard array, ≤ 4 GPUs at once), `finetune.sbatch` (1 GPU, re-submit to resume), `nwp.sbatch` (CPU partition) |
 | `checks/` | Tests for each module |
