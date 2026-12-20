@@ -150,10 +150,24 @@ check whether `2d` and `sp` are direct outputs).
 HRRR→Vernier · ERA5→Vernier (input-resolution ceiling) · Aurora→Vernier
 zero-shot · Aurora→Vernier fine-tuned. Part A's fine-tuned Aurora can also be the input.
 
-**Steps:** reproduce HRRR→Vernier at the site (go/no-go: is the HRRR ingest
-separable?) → `adapter.py` (regrid Aurora to the HRRR grid, map variables; test
-with ERA5 first) → evaluation matrix → diagnose the gap → fine-tune (input
-adapter → encoder only → full).
+**Go/no-go: GO** (see `docs/part_b_vernier.md`). Vernier's inference takes
+`--hrrr STORE`, a forecast store with a documented layout, so the HRRR ingest is
+separable. Aurora 1.5 predicts all eight inputs (`2t 2d 10u 10v tcc skt sp
+swvl1`). Soil moisture needs a mapping (HRRR's is moisture *availability*, not
+volumetric), and `sp`/`2t` need a terrain-height correction to HRRR's 3 km terrain.
+
+**Fairness:** the released checkpoints were trained on all stations, 2017-2025,
+METAR airports included. So our 2025 val year and our held-out stations are not
+unseen by Vernier. **The 2026 test year is the headline.**
+
+**Cost:** 394 GB static download (terrain + embeddings) to FarmShare scratch;
+inference about 6 H100-hours per arm per year with subsampled inits and leads.
+
+**Steps:** reproduce HRRR→Vernier at our stations on 2026 → `adapter.py` (regrid
+to the HRRR Lambert grid, rotate winds, units, soil-moisture map, terrain
+correction; verify by passing HRRR itself through the adapter, then ERA5) →
+Aurora→Vernier zero-shot → evaluation matrix via `report.py` → diagnose the gap
+(swap one input field at a time) → fine-tune (input adapter → encoder → full).
 
 ---
 
@@ -163,8 +177,8 @@ adapter → encoder only → full).
 |---|---|
 | Sub-grid terrain flow caps global-model skill | Regional/downscaling group; Part B |
 | Overfitting ~56 stations | LoRA / frozen backbone, val early-stop, spatial holdout |
-| Licences (Vernier research-only; WeatherNext and Prithvi unverified) | Personal, non-commercial research, so research licences are fine. Record each model's licence; recheck if the project ever goes commercial |
-| Station leakage into pretrained models (e.g. Vernier trained on STS) | Report held-out stations and the 2026 test year as the headline |
+| Licences (Vernier: OlmoEarth Artifact License, no military/extractive use, cite Ai2; WeatherNext and Prithvi unverified) | Personal, non-commercial research, so research licences are fine. Record each model's licence; recheck if the project ever goes commercial |
+| Station leakage into pretrained models (Vernier trained on all stations 2017-2025) | Report held-out stations and the 2026 test year as the headline |
 | GPU cost of 5+ fine-tunes | Size each model first; calibration floor decides if a fine-tune is worth it |
 | Small samples, seasonal skew | Full-year test, seasonal breakdown, bootstrap CIs |
 
