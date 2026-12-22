@@ -22,5 +22,4 @@ export HF_HOME=${HF_HOME:-/scratch/users/$USER/hf}
 echo "node $(hostname)   job $SLURM_JOB_ID   $(date -u)"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 python hindcast.py --split val --limit 2 --device cuda
-nvidia-smi --query-gpu=memory.used --format=csv,noheader
 echo "done $(date -u)"

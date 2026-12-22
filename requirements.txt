@@ -16,3 +16,4 @@ huggingface_hub==1.23.0  # model checkpoints + static pickles
 gcsfs==2026.12.0
 zarr==3.4.2
 matplotlib==3.11.2
+pyproj==3.7.2

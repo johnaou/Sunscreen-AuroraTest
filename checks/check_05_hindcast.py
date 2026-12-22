@@ -130,9 +130,9 @@ class FakeSource:
         return ({k: np.zeros((len(LAT), len(LON)), np.float32) for k in E.SURF},
                 {k: np.zeros((13, len(LAT), len(LON)), np.float32) for k in E.ATMOS})
 
-def fake_rollout(model, batch, steps, fine_lead_times=None):
+def fake_rollout(model, batch, schedule):
     base = batch.metadata.time[0]
-    leads = [6 * s + f for s in range(steps) for f in (fine_lead_times or [6])]
+    leads = [6 * k + f for k, sub in enumerate(schedule) for f in sub]
     u = torch.from_numpy(np.broadcast_to(LATC[:, None], (len(LATC), len(LON))).copy())[None, None]  # u = latitude
     v = torch.full_like(u, -2.0)
     for L in leads + [42]:  # one step past 36 h, which must be cut off
@@ -143,15 +143,16 @@ def fake_rollout(model, batch, steps, fine_lead_times=None):
 class FakeModel:
     variable_lead_time = True
 
-real_rollout, real_build = aurora.rollout, E.build_batch
-aurora.rollout = fake_rollout
+real_rollout, real_build = hindcast.sparse_rollout, E.build_batch
+hindcast.sparse_rollout = fake_rollout
 E.build_batch = lambda prev, now, tp, tn, la, lo, stat: Batch(
     surf_vars={}, static_vars={}, atmos_vars={},
     metadata=Metadata(lat=torch.zeros(1), lon=torch.zeros(1), time=(tn.replace(tzinfo=None),), atmos_levels=(1000,)))
 try:
     rows, tf, tm = hindcast.run_init(FakeModel(), FakeSource(), {}, init, st, lead_step=1, device="cpu")
+    rows12, _, _ = hindcast.run_init(FakeModel(), FakeSource(), {}, init, st, lead_step=1, device="cpu", min_lead=12)
 finally:
-    aurora.rollout, E.build_batch = real_rollout, real_build
+    hindcast.sparse_rollout, E.build_batch = real_rollout, real_build
 leads = sorted({r["lead_hours"] for r in rows})
 check("hourly leads 1..36, nothing past 36", leads == [float(h) for h in range(1, 37)], f"{leads[:3]}..{leads[-3:]}")
 check("2 stations x 36 leads", len(rows) == 72, f"got {len(rows)}")
@@ -160,6 +161,57 @@ want_u, want_v = 38.0, -2.0  # u = latitude of the station
 check("interpolated from the prediction grid (u = station latitude)",
       abs(r["speed_ms"] - float(np.hypot(want_u, want_v))) < 1e-3, f"{r}")
 check("valid = init + lead", r["valid_time_utc"] == (init + timedelta(hours=12)).isoformat())
+leads12 = sorted({r["lead_hours"] for r in rows12})
+check("min_lead=12: leads 12..36 only (the +6 h state step is not written)",
+      leads12 == [float(h) for h in range(12, 37)], f"{leads12[:3]}..")
+
+
+# ------------------------------------------------------ the lead schedule ---
+print("\nfine_schedule + sparse_rollout -- skip unscored sub-leads, change nothing else")
+fs = hindcast.fine_schedule(1, 12)
+check("benchmark schedule: [6], [6], then hourly", fs == [[6], [6]] + [list(range(1, 7))] * 4, f"{fs}")
+check("26 model calls instead of 36", sum(map(len, fs)) == 26)
+check("min_lead=1 keeps every hour", hindcast.fine_schedule(1, 1) == [list(range(1, 7))] * 6)
+check("six-hourly output", hindcast.fine_schedule(6, 12) == [[6]] * 6)
+check("every step ends with +6 h (it advances the state)", all(sub[-1] == 6 for sub in fs))
+
+# Compare with aurora.rollout on a tiny deterministic stand-in model whose
+# output depends on the state AND the lead, so a wrong advance or a wrong lead
+# shows up as a different number.
+from aurora.rollout import rollout as aurora_rollout
+
+class TinyModel(torch.nn.Module):
+    patch_size = 2
+    variable_lead_time = True
+    timestep = timedelta(hours=6)
+    def __init__(self):
+        super().__init__(); self.w = torch.nn.Parameter(torch.tensor(0.5))
+    def batch_transform_hook(self, b): return b
+    def set_noise_accumulation(self, n): pass
+    def apply_rollout_input_clipping(self, b): return b
+    def forward(self, b, lead_times):
+        lt = float(lead_times.flatten()[0])
+        x = b.surf_vars["10u"]  # (1, 2, H, W): two history frames
+        out = (self.w * x[:, -1:] + 0.1 * x[:, :1] + lt).detach()
+        return Batch(surf_vars={"10u": out}, static_vars={}, atmos_vars={},
+                     metadata=Metadata(lat=b.metadata.lat, lon=b.metadata.lon,
+                                       time=(b.metadata.time[0] + timedelta(hours=lt),), atmos_levels=(1000,)))
+
+tb = Batch(surf_vars={"10u": torch.arange(2 * 4 * 4, dtype=torch.float32).reshape(1, 2, 4, 4)},
+           static_vars={}, atmos_vars={},
+           metadata=Metadata(lat=torch.tensor([40.0, 39.0, 38.0, 37.0]), lon=torch.tensor([0.0, 1.0, 2.0, 3.0]),
+                             time=(datetime(2025, 1, 1),), atmos_levels=(1000,)))
+try:
+    tm_ = TinyModel()
+    ref = {p.metadata.time[0]: p.surf_vars["10u"] for p in aurora_rollout(tm_, tb, steps=6, fine_lead_times=list(range(1, 7)))}
+    mine = {p.metadata.time[0]: p.surf_vars["10u"] for p in hindcast.sparse_rollout(tm_, tb, fs)}
+    shared = [t for t in mine if t in ref]
+    check("sparse_rollout yields 26 predictions", len(mine) == 26 and len(shared) == 26, f"{len(mine)}")
+    check("identical to aurora.rollout at every kept lead",
+          all(torch.equal(mine[t], ref[t]) for t in shared))
+    check("leads 13..36 all present", all(datetime(2025, 1, 1) + timedelta(hours=h) in mine for h in range(12, 37)))
+except Exception as e:
+    check("sparse_rollout vs aurora.rollout ran", False, repr(e))
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

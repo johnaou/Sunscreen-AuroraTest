@@ -332,7 +332,9 @@ def main():
         step += 1
         per_step.append(time.time() - t0)
         train_loss = float(np.mean(losses)) if losses else float("nan")
-        print(f"step {step:5d}  train {train_loss:7.3f}  {per_step[-1]:5.1f} s", flush=True)
+        mem = (f"  peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB"
+               if args.device.startswith("cuda") else "")
+        print(f"step {step:5d}  train {train_loss:7.3f}  {per_step[-1]:5.1f} s{mem}", flush=True)
 
         if step % args.val_every == 0:
             v = validate()

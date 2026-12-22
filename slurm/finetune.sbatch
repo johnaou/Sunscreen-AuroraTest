@@ -28,4 +28,3 @@ SCRATCH=${SCRATCH:-/scratch/users/$USER}
 echo "node $(hostname)   job $SLURM_JOB_ID   $(date -u)"
 python finetune_aurora.py --device cuda --ckpt-dir "$SCRATCH/aurora_lora" \
     --steps "${STEPS:-2000}" --time-budget-min 225 "$@"
-nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader

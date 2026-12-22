@@ -85,30 +85,68 @@ def as_utc(t) -> datetime:
 
 # -------------------------------------------------------- model (GPU) part --
 
-def run_init(model, source, static, init: datetime, stations, lead_step: int, device: str, label=MODEL_LABEL):
-    """One forecast. Returns (rows, seconds fetching, seconds in the model)."""
-    import torch
-    from aurora import rollout
-    from era5_v1p5 import build_batch, HISTORY
+def fine_schedule(lead_step: int = 1, min_lead: int = 1, max_lead: int = MAX_LEAD_H) -> list[list[int]]:
+    """Hourly sub-leads to compute in each 6 h step of the rollout.
 
+    Aurora 1.5's sub-step predictions all start from the same 6 h state and do
+    not feed each other; only the +6 h one is carried forward. So leads before
+    `min_lead` can be skipped without changing any prediction that is kept --
+    except the +6 h of each step, which the next step needs. For the benchmark
+    (scored at 12-36 h) that is 26 model calls per forecast instead of 36.
+    """
+    out = []
+    for k in range(max_lead // 6):
+        sub = [h for h in range(lead_step, 7, lead_step) if 6 * k + h >= min_lead]
+        if 6 not in sub:
+            sub.append(6)
+        out.append(sub)
+    return out
+
+
+def sparse_rollout(model, batch, schedule):
+    """aurora.rollout, with its own list of sub-leads for each 6 h step.
+
+    Same preparation, forward calls, input clipping and state advance as
+    aurora.rollout(fine_lead_times=...); checks/check_05 compares the two.
+    """
+    from aurora.rollout import _advance_batch, _make_lead_time_tensor
+    batch = model.batch_transform_hook(batch)
+    p = next(model.parameters())
+    batch = batch.type(p.dtype).crop(model.patch_size).to(p.device)
+    for sub in schedule:
+        pred = None
+        for lt in sub:
+            pred = model.forward(batch, lead_times=_make_lead_time_tensor(batch, float(lt)))
+            yield pred
+        batch = _advance_batch(batch, model.apply_rollout_input_clipping(pred))
+
+
+def fetch_batch(source, static, init: datetime):
+    """ERA5 at init-6h and init -> Aurora batch. Returns (batch, seconds)."""
+    from era5_v1p5 import build_batch, HISTORY
     t0 = time.time()
     prev = source.fields(init - HISTORY)
     now = source.fields(init)
-    batch = build_batch(prev, now, init - HISTORY, init, source.lat, source.lon, static)
-    t_fetch = time.time() - t0
+    return build_batch(prev, now, init - HISTORY, init, source.lat, source.lon, static), time.time() - t0
 
-    fine = list(range(lead_step, 7, lead_step))  # e.g. [1..6] hourly, [6] six-hourly
+
+def forecast_rows(model, batch, init: datetime, stations, lead_step: int, device: str,
+                  label=MODEL_LABEL, min_lead: int = 1):
+    """Roll out one forecast and interpolate to the stations. Returns (rows, seconds)."""
+    import torch
     pts_lat = [s["lat"] for s in stations]
     pts_lon = [s["lon"] for s in stations]
     weights = None
     rows = []
     t1 = time.time()
     with torch.inference_mode():
-        for pred in rollout(model, batch, steps=MAX_LEAD_H // 6,
-                            fine_lead_times=fine if model.variable_lead_time else None):
+        for pred in sparse_rollout(model, batch, fine_schedule(lead_step, min_lead)):
             valid = as_utc(pred.metadata.time[0])
-            if (valid - init) > timedelta(hours=MAX_LEAD_H):
+            lead = valid - init
+            if lead > timedelta(hours=MAX_LEAD_H):
                 break
+            if lead < timedelta(hours=min_lead):  # a +6 h step kept only to advance the state
+                continue
             if weights is None:
                 # rollout crops the grid to the patch size (721 -> 720 rows), so
                 # the weights must come from the PREDICTION's grid, not the input's.
@@ -119,7 +157,15 @@ def run_init(model, source, static, init: datetime, stations, lead_step: int, de
             rows.extend(step_rows(weights.apply(u), weights.apply(v), stations, init, valid, label))
     if device.startswith("cuda"):
         torch.cuda.synchronize()
-    return rows, t_fetch, time.time() - t1
+    return rows, time.time() - t1
+
+
+def run_init(model, source, static, init: datetime, stations, lead_step: int, device: str,
+             label=MODEL_LABEL, min_lead: int = 1):
+    """One forecast, fetch and model. Returns (rows, seconds fetching, seconds in the model)."""
+    batch, t_fetch = fetch_batch(source, static, init)
+    rows, t_model = forecast_rows(model, batch, init, stations, lead_step, device, label, min_lead)
+    return rows, t_fetch, t_model
 
 
 def load_model(device: str, full_precision: bool = False, lora: str | None = None):
@@ -176,6 +222,9 @@ def main():
     ap.add_argument("--time-budget-min", type=float,
                     help="stop starting new inits after this many minutes (set below the Slurm limit)")
     ap.add_argument("--lora", help="LoRA adapter (best.pt from finetune_aurora.py) to apply")
+    ap.add_argument("--min-lead", type=int, default=LEAD_HOURS[0],
+                    help="first lead hour written (default: the benchmark's 12 h; 1 = every hour). "
+                         "Earlier hourly sub-steps are skipped, which saves model calls")
     ap.add_argument("--label", default=MODEL_LABEL,
                     help="model name in the output and its folder (e.g. aurora15_lora)")
     ap.add_argument("--no-autocast", action="store_true",
@@ -216,29 +265,47 @@ def main():
     source = make_source(args.source)
     print(f"model + static + source ready in {time.time() - start:.0f} s (source: {args.source})", flush=True)
 
+    # Fetch the NEXT init's ERA5 in a background thread while the GPU runs this
+    # one: fetching is network-bound (~40 s) and would otherwise idle the GPU.
+    from concurrent.futures import ThreadPoolExecutor
+    pool = ThreadPoolExecutor(max_workers=1)
+    nxt = pool.submit(fetch_batch, source, static, mine[0]) if mine else None
+
     done = failed = 0
     per_init = []
-    for t in mine:
+    for i, t in enumerate(mine):
         if args.time_budget_min and (time.time() - start) / 60 + (np.mean(per_init) / 60 if per_init else 0) > args.time_budget_min:
             print("time budget reached; stopping cleanly (re-run to continue)", flush=True)
             break
+        t_init = time.time()
+        fut = nxt
+        nxt = pool.submit(fetch_batch, source, static, mine[i + 1]) if i + 1 < len(mine) else None
         try:
-            t_init = time.time()
-            rows, t_fetch, t_model = run_init(model, source, static, t, stations, args.lead_step,
-                                              args.device, args.label)
+            batch, t_fetch = fut.result()
+            t_wait = time.time() - t_init
+            rows, t_model = forecast_rows(model, batch, t, stations, args.lead_step, args.device,
+                                          args.label, args.min_lead)
+            del batch
             write_points(rows, out_path(args.out_dir, t, args.label))
             per_init.append(time.time() - t_init)
             done += 1
-            print(f"{t:%Y-%m-%d %HZ}  {len(rows)} rows  fetch {t_fetch:5.1f} s  model {t_model:5.1f} s", flush=True)
+            print(f"{t:%Y-%m-%d %HZ}  {len(rows)} rows  fetch {t_fetch:5.1f} s (waited {t_wait:5.1f})  "
+                  f"model {t_model:5.1f} s", flush=True)
         except Exception as e:  # one bad init (e.g. missing ERA5 hour) must not end the job
             failed += 1
             print(f"{t:%Y-%m-%d %HZ}  FAILED: {e!r}", flush=True)
             traceback.print_exc()
+    pool.shutdown(wait=False, cancel_futures=True)
 
     if per_init:
         m = np.mean(per_init)
         print(f"\n{done} inits in {sum(per_init) / 60:.1f} min, {m:.0f} s each on average. "
               f"Remaining in this split: {len(pending) - done} -> ~{(len(pending) - done) * m / 3600:.1f} GPU-hours.")
+    if args.device.startswith("cuda"):
+        import torch
+        print(f"peak GPU memory: {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB allocated, "
+              f"{torch.cuda.max_memory_reserved() / 2**30:.1f} GiB reserved "
+              f"(of {torch.cuda.get_device_properties(0).total_memory / 2**30:.0f} GiB)", flush=True)
     if failed:
         print(f"{failed} inits failed (see above); re-run to retry.")
         sys.exit(1)
