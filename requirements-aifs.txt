@@ -1,0 +1,14 @@
+# AIFS Single 1.1 environment (.venv-aifs), separate from Aurora's .venv:
+# ECMWF's notebook pins an older anemoi stack. Built by slurm/aifs_setup.sh,
+# which also installs a prebuilt flash-attention wheel matching torch 2.7.
+anemoi-inference[huggingface]==0.6.3
+anemoi-models==0.5.0
+torch-geometric==2.4.0
+earthkit-regrid==0.4.0
+torch==2.7.1
+# ERA5 from ARCO (a Zarr v3 store) and this project's own code
+gcsfs
+zarr>=3
+xarray
+scipy
+numpy

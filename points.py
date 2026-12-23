@@ -96,3 +96,42 @@ def axis_weights(y_axis: np.ndarray, x_axis: np.ndarray, pt_y, pt_x) -> PointWei
     iy0, iy1, wy = _bracket(np.asarray(y_axis, dtype=float), np.asarray(pt_y, dtype=float))
     ix0, ix1, wx = _bracket(np.asarray(x_axis, dtype=float), np.asarray(pt_x, dtype=float))
     return PointWeights(iy0, iy1, ix0, ix1, wy, wx)
+
+
+@dataclass(frozen=True)
+class TriangleWeights:
+    """For each point: the three corners of its Delaunay triangle and their weights."""
+    idx: np.ndarray  # (N, 3) indices into the flat field
+    w: np.ndarray    # (N, 3) barycentric weights, rows sum to 1
+
+    def apply(self, field: np.ndarray) -> np.ndarray:
+        """(n_grid,) flat field -> (N,) values at the points."""
+        return (np.asarray(field)[self.idx] * self.w).sum(axis=1)
+
+
+def triangle_weights(grid_lat, grid_lon, pt_lat, pt_lon, margin_deg: float = 2.0) -> TriangleWeights:
+    """Linear interpolation from SCATTERED grid points (e.g. AIFS's N320 reduced
+    Gaussian grid, one flat array per field) to the points.
+
+    Triangulates only the grid points within `margin_deg` of the points, in a
+    local lon/lat plane (longitudes taken to (-180, 180], so the 0/360 seam
+    cannot split the region). Exact for fields linear in lon/lat.
+    """
+    from scipy.spatial import Delaunay
+    glat = np.asarray(grid_lat, float)
+    glon = (np.asarray(grid_lon, float) + 180.0) % 360.0 - 180.0
+    plat = np.asarray(pt_lat, float)
+    plon = (np.asarray(pt_lon, float) + 180.0) % 360.0 - 180.0
+    near = np.where((glat > plat.min() - margin_deg) & (glat < plat.max() + margin_deg)
+                    & (glon > plon.min() - margin_deg) & (glon < plon.max() + margin_deg))[0]
+    if len(near) < 3:
+        raise ValueError("no grid points near the stations")
+    tri = Delaunay(np.column_stack([glon[near], glat[near]]))
+    pts = np.column_stack([plon, plat])
+    simplex = tri.find_simplex(pts)
+    if np.any(simplex < 0):
+        raise ValueError("points outside the triangulated grid")
+    T = tri.transform[simplex]                       # (N, 3, 2)
+    b = np.einsum("nij,nj->ni", T[:, :2], pts - T[:, 2])
+    w = np.column_stack([b, 1.0 - b.sum(axis=1)])
+    return TriangleWeights(near[tri.simplices[simplex]], w)
