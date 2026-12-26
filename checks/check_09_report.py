@@ -78,6 +78,15 @@ s3 = report.model_styles(["hrrr", "newmodel_x", "climatology"])
 check("unknown model gets a free palette slot, distinct from known ones",
       s3["newmodel_x"][0] in report.PALETTE and s3["newmodel_x"][0] != s3["hrrr"][0])
 check("baselines ordered first", report.ordered(["gfs", "climatology", "hrrr"])[0] == "climatology")
+s4 = report.model_styles(["aurora15", "aurora15_mos", "hrrr", "hrrr_mos", "climatology"])
+check("MOS variant shares its model's colour, dashed",
+      s4["aurora15_mos"] == (s4["aurora15"][0], "--") and s4["hrrr_mos"][0] == s4["hrrr"][0])
+check("variant listed right after its model",
+      report.ordered(["aurora15_mos", "hrrr", "aurora15", "climatology"]) == ["climatology", "hrrr", "aurora15", "aurora15_mos"])
+full = report.MODEL_ORDER + [m + "_mos" for m in report.MODEL_ORDER]
+s5 = report.model_styles(full)
+check("all 8 known models + their MOS variants: 8 distinct colours",
+      len({s5[m][0] for m in report.MODEL_ORDER}) == 8)
 
 print("\nbuild -- files written")
 stations = [{"station": "AAA", "lat": 38.5, "lon": -122.8, "role": "train"},

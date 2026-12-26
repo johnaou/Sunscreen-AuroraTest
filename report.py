@@ -42,24 +42,43 @@ BASELINE_STYLE = {"climatology": ("#4d4d4d", "--"), "climatology_nearest": ("#8a
                   "persistence24": ("#8a8a8a", ":")}
 # Baselines also differ by marker shape, so two greys are never told apart by shade alone.
 MARKER = {"climatology": "o", "climatology_nearest": "s", "persistence24": "D"}
-MODEL_ORDER = ["hrrr", "gfs", "aurora15", "aurora15_mos", "aurora15_lora", "aifs",
-               "weathernext2", "stormcast", "prithvi_wxc"]
+# One palette slot per forecast MODEL (at most 8, the palette's size). A
+# calibrated variant ("<model>_mos") shares its model's colour and is drawn
+# dashed with square markers, so "Aurora" and "Aurora + MOS" read as a pair.
+MODEL_ORDER = ["hrrr", "gfs", "aurora15", "aurora15_lora", "aifs11", "stormcast", "prithvi_wxc", "weathernext2"]
+VARIANT_SUFFIXES = ("_mos",)
 DIVERGING = ("#1b64be", "#e4e4e4", "#d75a1a")  # better (blue) / no change / worse (orange)
+assert len(MODEL_ORDER) <= len(PALETTE), "every known model needs its own colour"
+
+
+def base_of(m):
+    for suf in VARIANT_SUFFIXES:
+        if m.endswith(suf):
+            return m[: -len(suf)]
+    return m
+
+
+def is_variant(m):
+    return base_of(m) != m
+
+
+def marker_of(m):
+    return MARKER.get(m, "s" if is_variant(m) else "o")
 
 
 def model_styles(models):
+    """{model: (colour, line style)}. Colour follows the model, never its rank."""
     styles = {}
-    known = [m for m in MODEL_ORDER if m in models]
-    others = sorted(m for m in models if m not in MODEL_ORDER and m not in BASELINE_STYLE)
-    for k, m in enumerate(MODEL_ORDER):  # reserve known slots even when absent
-        if m in models:
-            styles[m] = (PALETTE[k % len(PALETTE)], "-")
-    used = {styles[m][0] for m in known}
-    free = [c for c in PALETTE if c not in used]
+    forecast = [m for m in models if m not in BASELINE_STYLE]
+    bases = {base_of(m) for m in forecast}
+    colour = {b: PALETTE[MODEL_ORDER.index(b)] for b in bases if b in MODEL_ORDER}
+    free = [c for c in PALETTE if c not in {PALETTE[i] for i, b in enumerate(MODEL_ORDER) if b in bases}]
+    others = sorted(b for b in bases if b not in colour)
     if len(others) > len(free):
         raise ValueError(f"more than {len(PALETTE)} forecast models: fold some into a separate report")
-    for m, c in zip(others, free):
-        styles[m] = (c, "-")
+    colour.update(zip(others, free))
+    for m in forecast:
+        styles[m] = (colour[base_of(m)], "--" if is_variant(m) else "-")
     for m in models:
         if m in BASELINE_STYLE:
             styles[m] = BASELINE_STYLE[m]
@@ -68,7 +87,7 @@ def model_styles(models):
 
 def ordered(models):
     rank = {m: i for i, m in enumerate(list(BASELINE_STYLE) + MODEL_ORDER)}
-    return sorted(models, key=lambda m: (rank.get(m, 100), m))
+    return sorted(models, key=lambda m: (rank.get(base_of(m), 100), base_of(m), is_variant(m), m))
 
 
 # ------------------------------------------------------------ statistics ---
@@ -185,9 +204,9 @@ def fig_season(rows, models, styles, path):
                 xs.append(x); ys.append(r["vector_rmse"])
                 ci = r.get("vector_rmse_ci") or (r["vector_rmse"],) * 2
                 lo.append(r["vector_rmse"] - ci[0]); hi.append(ci[1] - r["vector_rmse"])
-            ax.errorbar(xs, ys, yerr=[lo, hi], fmt=MARKER.get(m, "o"), ms=4.5, color=color, ecolor=color,
+            ax.errorbar(xs, ys, yerr=[lo, hi], fmt=marker_of(m), ms=4.5, color=color, ecolor=color,
                         elinewidth=1.2, capsize=0, label=m,
-                        mfc="white" if ls != "-" else color, mew=1.4)
+                        mfc="white" if m in BASELINE_STYLE else color, mew=1.4)
         ax.set_xticks(range(len(SEASONS)), ["All year", "DJF", "MAM", "JJA", "SON"])
         ax.set_title(GROUP_TITLE[g], fontsize=9.5, loc="left", color="#1f1f1f")
     axes[0].set_ylabel("Vector RMSE (m/s), lower is better")
@@ -195,7 +214,7 @@ def fig_season(rows, models, styles, path):
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper center", ncol=min(len(models), 8), bbox_to_anchor=(0.5, 1.04))
     fig.text(0.01, -0.03, "Dots: point estimate. Bars: 95 % day-block bootstrap interval. "
-             "Hollow markers: reference baselines.", fontsize=8, color="#5c5c5c")
+             "Hollow markers: reference baselines. Squares: MOS-calibrated.", fontsize=8, color="#5c5c5c")
     fig.tight_layout()
     fig.savefig(path, bbox_inches="tight")
     plt.close(fig)
@@ -373,7 +392,15 @@ def main():
     ap.add_argument("--out-dir", help="default reports/<split>")
     args = ap.parse_args()
 
-    paths = sorted({p for pat in args.forecasts for p in (glob.glob(pat) or [pat])})
+    paths = set()
+    for pat in args.forecasts:
+        hits = glob.glob(pat)
+        if not hits:
+            print(f"note: nothing matches {pat!r}; skipping it")
+        paths.update(hits)
+    paths = sorted(paths)
+    if not paths:
+        raise SystemExit("no forecast files")
     stations = read_stations(args.stations)
     pairs_by_model = bench.load_pairs(paths, args.split, stations, args.obs_dir)
     if args.ref not in pairs_by_model:
