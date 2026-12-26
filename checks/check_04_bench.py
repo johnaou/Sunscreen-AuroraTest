@@ -98,6 +98,8 @@ with tempfile.TemporaryDirectory() as d:
     ]
     ev = bench.evaluate(pts, "val", stations, obs_dir=d)
     check("kept exactly the 2 eligible forecasts", len(ev) == 2, f"got {len(ev)}")
+    ev_nan = bench.evaluate(pts + [pt(vt, float("nan"), 0.0, lead=24.0)], "val", stations, obs_dir=d)
+    check("non-finite forecast skipped, not scored as calm", len(ev_nan) == 2, f"got {len(ev_nan)}")
     check("pairs tagged with role/season/day",
           ev and ev[0]["role"] == "heldout" and ev[0]["season"] == "DJF" and ev[0]["day"] == "2025-02-01",
           f"{ev[:1]}")

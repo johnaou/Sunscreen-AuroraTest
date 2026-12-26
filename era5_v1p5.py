@@ -154,6 +154,29 @@ def load_static(static_vars) -> dict:
     return {k: np.asarray(static[k], np.float32) for k in static_vars}
 
 
+# ERA5 leaves some fields undefined (NaN) where they do not apply. AuroraV1p5
+# has NO NaN handling: one NaN anywhere in the input spreads through attention
+# to every grid point at the first step, and every forecast comes out NaN.
+# Sea-ice cover is NaN over 99 % of land (34 % of the globe); over land there
+# is no sea ice, so 0 is the physical value. (Found 2026-12-26: the first 2025
+# hindcast was entirely NaN because of this.)
+NAN_FILL = {"ci": 0.0}
+
+
+def fill_nans(fields: dict) -> dict:
+    """Fill the known-undefined fields; refuse any other NaN, by name."""
+    out = {}
+    for k, x in fields.items():
+        if k in NAN_FILL:
+            x = np.where(np.isnan(x), np.float32(NAN_FILL[k]), x).astype(np.float32, copy=False)
+        out[k] = x
+    bad = [k for k, x in out.items() if not np.isfinite(x).all()]
+    if bad:
+        raise ValueError(f"non-finite values in model input fields {bad}: "
+                         "Aurora would turn the whole forecast into NaN")
+    return out
+
+
 def build_batch(prev, now, t_prev: datetime, t_now: datetime, lat, lon, static: dict):
     """Two (surf, atmos) states -> an Aurora Batch with history [t_prev, t_now].
 
@@ -165,6 +188,8 @@ def build_batch(prev, now, t_prev: datetime, t_now: datetime, lat, lon, static: 
     from aurora.insolation import insolation
 
     (s0, a0), (s1, a1) = prev, now
+    s0, s1, a0, a1 = fill_nans(s0), fill_nans(s1), fill_nans(a0), fill_nans(a1)
+    static = fill_nans(static)
     pair = lambda x0, x1: torch.from_numpy(np.stack([x0, x1])[None].copy())
 
     surf = {k: pair(s0[k], s1[k]) for k in SURF}

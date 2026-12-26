@@ -102,8 +102,12 @@ def evaluate(points, split, stations, obs_dir="data/obs", lead_window=LEAD_HOURS
     lead_lo, lead_hi = lead_window
 
     by_station = defaultdict(list)
+    bad = 0
     for p in points:
         if p["station"] not in role:
+            continue
+        if not (math.isfinite(p["speed_ms"]) and math.isfinite(p["dir_deg_from"])):
+            bad += 1  # a broken forecast must not be scored as a calm north wind
             continue
         if p["lead_hours"] is not None and not (lead_lo <= p["lead_hours"] <= lead_hi):
             continue
@@ -112,6 +116,9 @@ def evaluate(points, split, stations, obs_dir="data/obs", lead_window=LEAD_HOURS
             continue
         by_station[p["station"]].append(p)
 
+    if bad:
+        model = points[0].get("model", "?") if points else "?"
+        print(f"WARNING: {model}: skipped {bad} non-finite forecast rows ({bad / len(points):.1%})", flush=True)
     years = range(lo.year, hi.year + 1)
     pairs = []
     for sid, fc in sorted(by_station.items()):

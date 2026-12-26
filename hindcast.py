@@ -154,7 +154,11 @@ def forecast_rows(model, batch, init: datetime, stations, lead_step: int, device
                                            pred.metadata.lon.cpu().numpy(), pts_lat, pts_lon)
             u = pred.surf_vars["10u"][0, 0].float().cpu().numpy()
             v = pred.surf_vars["10v"][0, 0].float().cpu().numpy()
-            rows.extend(step_rows(weights.apply(u), weights.apply(v), stations, init, valid, label))
+            u_pts, v_pts = weights.apply(u), weights.apply(v)
+            if not (np.isfinite(u_pts).all() and np.isfinite(v_pts).all()):
+                raise ValueError(f"non-finite 10 m wind at the stations at lead {lead}: "
+                                 "not writing this forecast")
+            rows.extend(step_rows(u_pts, v_pts, stations, init, valid, label))
     if device.startswith("cuda"):
         torch.cuda.synchronize()
     return rows, time.time() - t1

@@ -213,5 +213,35 @@ try:
 except Exception as e:
     check("sparse_rollout vs aurora.rollout ran", False, repr(e))
 
+
+# ------------------------------------------------------------ NaN guards ---
+print("\nNaN guards -- ERA5 sea ice is NaN over land; Aurora must never see a NaN")
+ci = np.full((4, 4), np.nan, np.float32); ci[0, 0] = 0.3
+filled = E.fill_nans({"ci": ci, "2t": np.ones((4, 4), np.float32)})
+check("sea-ice NaN over land -> 0, real values kept", filled["ci"][1, 1] == 0 and np.isclose(filled["ci"][0, 0], 0.3))
+try:
+    E.fill_nans({"2t": np.array([1.0, np.nan], np.float32)}); check("any other NaN refused", False)
+except ValueError as e:
+    check("any other NaN refused, by name", "2t" in str(e), str(e))
+
+def nan_rollout(model, batch, schedule):
+    base = batch.metadata.time[0]
+    u = torch.full((1, 1, len(LATC), len(LON)), float("nan"))
+    yield Batch(surf_vars={"10u": u, "10v": u}, static_vars={}, atmos_vars={},
+                metadata=Metadata(lat=torch.from_numpy(LATC.copy()), lon=torch.from_numpy(LON.copy()),
+                                  time=(base + timedelta(hours=12),), atmos_levels=(1000,)))
+real_rollout, real_build = hindcast.sparse_rollout, E.build_batch
+hindcast.sparse_rollout = nan_rollout
+E.build_batch = lambda prev, now, tp, tn, la, lo, stat: Batch(
+    surf_vars={}, static_vars={}, atmos_vars={},
+    metadata=Metadata(lat=torch.zeros(1), lon=torch.zeros(1), time=(tn.replace(tzinfo=None),), atmos_levels=(1000,)))
+try:
+    hindcast.run_init(FakeModel(), FakeSource(), {}, init, st, lead_step=1, device="cpu", min_lead=12)
+    check("NaN forecast is refused, not written", False)
+except ValueError as e:
+    check("NaN forecast is refused, not written", "non-finite" in str(e), str(e))
+finally:
+    hindcast.sparse_rollout, E.build_batch = real_rollout, real_build
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
