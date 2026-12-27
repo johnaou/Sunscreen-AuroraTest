@@ -172,6 +172,8 @@ def main():
     ap.add_argument("--limit", type=int, help="stop after this many new inits (smoke test)")
     ap.add_argument("--shard", default="0/1", help="K/N: every N-th init of the schedule from K")
     ap.add_argument("--time-budget-min", type=float, help="stop starting new inits after this many minutes")
+    ap.add_argument("--fetch-workers", type=int, default=6,
+                    help="inits prepared in parallel (download + regrid); ~1.5 GB RAM each")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--prefetch", action="store_true", help="cache checkpoint + regrid matrices, then exit")
     args = ap.parse_args()
@@ -198,14 +200,18 @@ def main():
 
     # As in hindcast.py: build the next init's input (download + regrid) in a
     # background thread while the GPU runs this one.
+    # The first FarmShare run: 51 s to fetch + regrid, 6 s in the model. So
+    # keep several inits in preparation at once, or the GPU idles 90 % of the time.
+    from collections import deque
     from concurrent.futures import ThreadPoolExecutor
-    pool = ThreadPoolExecutor(max_workers=1)
+    pool = ThreadPoolExecutor(max_workers=args.fetch_workers)
 
     def fetch(t):
         t0 = time.time()
         return input_state(ds, t), time.time() - t0
 
-    nxt = pool.submit(fetch, mine[0])
+    queue = deque(pool.submit(fetch, t) for t in mine[:args.fetch_workers])
+    next_i = len(queue)
     done = failed = 0
     per_init = []
     for i, t in enumerate(mine):
@@ -213,7 +219,9 @@ def main():
             print("time budget reached; stopping cleanly (re-run to continue)", flush=True)
             break
         t_init = time.time()
-        fut, nxt = nxt, (pool.submit(fetch, mine[i + 1]) if i + 1 < len(mine) else None)
+        fut = queue.popleft()
+        if next_i < len(mine):
+            queue.append(pool.submit(fetch, mine[next_i])); next_i += 1
         try:
             state_in, t_fetch = fut.result()
             rows, t_model = forecast_rows(runner, state_in, t, stations, args.label)

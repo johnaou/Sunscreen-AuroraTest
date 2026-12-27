@@ -220,6 +220,8 @@ def main():
     ap.add_argument("--val-every", type=int, default=100)
     ap.add_argument("--val-samples", type=int, default=32)
     ap.add_argument("--save-every", type=int, default=25)
+    ap.add_argument("--fetch-workers", type=int, default=6,
+                    help="ERA5 downloads in flight (each sample ~0.7 GB of RAM while queued)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--time-budget-min", type=float)
     ap.add_argument("--no-checkpointing", action="store_true",
@@ -302,9 +304,15 @@ def main():
         print(f"step 0 (released model): val loss {v0:.3f} (m/s)^2", flush=True)
 
     model.train()
-    pool = ThreadPoolExecutor(max_workers=2)  # fetch the next ERA5 states while the GPU works
-    queue = deque(pool.submit(fetch, plan[i]) for i in range(pos, min(pos + 2, len(plan))))
-    next_i = min(pos + 2, len(plan))
+    # Fetch ERA5 for upcoming samples while the GPU works. One sample is two
+    # global states (~40 s from ARCO, network-bound), and a step needs `accum`
+    # of them, so a couple of threads leave the GPU waiting (the first FarmShare
+    # test: 89 s/step with 2). Keep enough downloads in flight to cover a step.
+    nw = args.fetch_workers
+    pool = ThreadPoolExecutor(max_workers=nw)
+    depth = nw + args.accum
+    queue = deque(pool.submit(fetch, plan[i]) for i in range(pos, min(pos + depth, len(plan))))
+    next_i = min(pos + depth, len(plan))
     per_step = []
     while step < args.steps and queue:
         if args.time_budget_min and per_step and \
