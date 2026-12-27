@@ -347,7 +347,7 @@ def main():
         if step % args.val_every == 0:
             v = validate()
             history.append((step, train_loss, v))
-            print(f"step {step}: val loss {v:.3f}  (best {best_val:.3f})", flush=True)
+            print(f"step {step}: val loss {v:.3f}  (previous best {best_val:.3f})", flush=True)
             if v < best_val:
                 best_val = v
                 save_ckpt(os.path.join(args.ckpt_dir, "best.pt"), model, opt, step, pos, best_val, history)

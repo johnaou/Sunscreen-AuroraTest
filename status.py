@@ -102,7 +102,21 @@ def main():
     if logs:
         text = open(logs[-1]).read()
         print(f"\n== fine-tune ({logs[-1]})")
-        for line in re.findall(r"^step 0 \(released model\).*$|^step \d+: val loss.*$", text, re.M)[-4:]:
+        # Val-loss history with the best SO FAR (including that line). A
+        # continuation job's log starts with "resumed at ..., best val B".
+        best, hist = float("inf"), []
+        for m in re.finditer(r"^resumed at step (\d+).*best val ([\d.]+)|"
+                             r"^step (\d+)(?: \(released model\))?:? val loss ([\d.]+)", text, re.M):
+            if m.group(1):
+                best = min(best, float(m.group(2)))
+                hist.append(f"resumed at step {m.group(1)}: best val loss so far {best:.3f}")
+                continue
+            step, v = int(m.group(3)), float(m.group(4))
+            tag = "  <- new best" if v < best and step > 0 else ""
+            best = min(best, v)
+            hist.append(f"step {step}: val loss {v:.3f}  (best so far {best:.3f}){tag}"
+                        + ("  [released model]" if step == 0 else ""))
+        for line in hist[-5:]:
             print("  " + line)
         steps = re.findall(r"^step +(\d+) +train +([\d.na]+) +([\d.]+) s(.*)$", text, re.M)
         if steps:

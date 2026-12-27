@@ -55,6 +55,20 @@ def init_schedule(split: str, hours=INIT_HOURS, lead_window=LEAD_HOURS) -> list[
     return out
 
 
+def thin_days(sched: list[datetime], every: int = 1) -> list[datetime]:
+    """Keep every `every`-th DAY of a schedule, with all of that day's inits.
+
+    A fallback for when GPU time runs short. Thinning by day, not by init,
+    keeps both 00 and 12 UTC runs (every 2nd init would drop all 12 UTC ones),
+    and spreads what is kept evenly over every season for MOS and conformal.
+    Already-written forecasts on other days are kept and still scored.
+    """
+    if every <= 1 or not sched:
+        return list(sched)
+    d0 = sched[0].date()
+    return [t for t in sched if (t.date() - d0).days % every == 0]
+
+
 def out_path(out_dir: str, init: datetime, label=MODEL_LABEL) -> str:
     return os.path.join(out_dir, label, f"{init:%Y}", f"{init:%Y-%m-%dT%H}.csv.gz")
 
@@ -233,6 +247,8 @@ def main():
                     help="model name in the output and its folder (e.g. aurora15_lora)")
     ap.add_argument("--no-autocast", action="store_true",
                     help="force float32 (Aurora 1.5's default is float16 autocast; this needs more memory)")
+    ap.add_argument("--every", type=int, default=1,
+                    help="run only every N-th day of the schedule (both inits of that day); 1 = all")
     ap.add_argument("--dry-run", action="store_true", help="list the schedule and exit")
     ap.add_argument("--prefetch", action="store_true",
                     help="download the checkpoint and static fields and test ERA5 access, then exit "
@@ -244,7 +260,7 @@ def main():
         return
 
     stations = read_stations(args.stations)
-    sched = init_schedule(args.split)
+    sched = thin_days(init_schedule(args.split), args.every)
     pending = [t for t in sched if not os.path.exists(out_path(args.out_dir, t, args.label))]
     # Shard the FIXED schedule, then drop what is done. Sharding the pending
     # list instead would let array tasks that start at different times (and so

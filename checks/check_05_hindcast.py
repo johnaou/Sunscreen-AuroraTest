@@ -243,5 +243,18 @@ except ValueError as e:
 finally:
     hindcast.sparse_rollout, E.build_batch = real_rollout, real_build
 
+# ------------------------------------------------------------- thin_days ---
+print("\nthin_days -- the GPU-time fallback")
+full = hindcast.init_schedule("val")
+half = hindcast.thin_days(full, 2)
+check("every=1 keeps the whole schedule", hindcast.thin_days(full, 1) == full)
+check("every=2 keeps half the days, with both 00 and 12 UTC",
+      abs(len(half) - len(full) / 2) <= 2 and {t.hour for t in half} == {0, 12}, f"{len(half)}")
+check("a kept day keeps both its inits", all(sum(1 for u in half if u.date() == t.date()) == 2
+                                              for t in half if full[0].date() < t.date() < full[-1].date()))
+check("every=3: one day in three, every month still present",
+      len({t.date() for t in hindcast.thin_days(full, 3)}) <= len({t.date() for t in full}) // 3 + 1
+      and len({t.month for t in hindcast.thin_days(full, 3)}) == 12)
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -37,7 +37,7 @@ import numpy as np
 
 from bench import write_points
 from era5_v1p5 import ARCO_PATH, PRESSURE_LEVELS
-from hindcast import as_utc, init_schedule, out_path, step_rows
+from hindcast import as_utc, init_schedule, out_path, step_rows, thin_days
 from norcal import SPLITS, LEAD_HOURS, read_stations
 from points import triangle_weights
 
@@ -174,6 +174,8 @@ def main():
     ap.add_argument("--time-budget-min", type=float, help="stop starting new inits after this many minutes")
     ap.add_argument("--fetch-workers", type=int, default=6,
                     help="inits prepared in parallel (download + regrid); ~1.5 GB RAM each")
+    ap.add_argument("--every", type=int, default=1,
+                    help="run only every N-th day of the schedule (both inits of that day); 1 = all")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--prefetch", action="store_true", help="cache checkpoint + regrid matrices, then exit")
     args = ap.parse_args()
@@ -183,7 +185,7 @@ def main():
         return
 
     stations = read_stations(args.stations)
-    sched = init_schedule(args.split)
+    sched = thin_days(init_schedule(args.split), args.every)
     k, n = (int(x) for x in args.shard.split("/"))
     mine = [t for t in sched[k::n] if not os.path.exists(out_path(args.out_dir, t, args.label))]
     print(f"{args.split}: {len(sched)} inits, this shard ({k}/{n}) has {len(mine)} to do", flush=True)
