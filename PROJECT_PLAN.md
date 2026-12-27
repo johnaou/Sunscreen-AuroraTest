@@ -204,6 +204,7 @@ Aurora→Vernier zero-shot → evaluation matrix via `report.py` → diagnose th
 | `points.py` | Grid → station bilinear interpolation |
 | `hindcast.py` | Aurora 1.5 hindcasts → point forecasts; one file per init, resumable, shardable |
 | `calibrate.py` | Calibration floor: per-station ridge MOS (pooled + borrowed climatology at held-out stations) |
+| `e2s_hindcast.py` | Models 3–5 for the reduced (5-model, 5 Jan 2027) scope: SFNO (weights Apache-2.0), Pangu6 and FuXi via Earth2Studio 1.0.0 on ERA5 0.25°. Our own ARCO reader feeds an in-memory Earth2Studio data source; FuXi's `r` (IFS mixed-phase saturation) and `tp06` are derived. Pangu/FuXi weights come from an Earth2Studio maintainer's Hugging Face mirror; their original releases are, as far as known, research/non-commercial only (not verified). GraphCast left out (JAX stack) |
 | `aifs_hindcast.py` | AIFS Single 1.1 hindcasts: ERA5 → N320 (earthkit-regrid), 6-hourly to 36 h, Delaunay interpolation to stations; separate `.venv-aifs` (anemoi-inference 0.6.3, flash-attn). 2.0 not used: 6 of its wave inputs are not in ERA5 |
 | `nwp_baseline.py` | HRRR / GFS operational baselines (dynamical.org Zarr; HRRR grid-relative winds rotated ~15° to earth-relative) |
 | `status.py` | Project state + per-model sanity check (catches broken pipelines early) |

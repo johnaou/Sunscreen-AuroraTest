@@ -28,11 +28,12 @@ See [PROJECT_PLAN.md](PROJECT_PLAN.md) for the full plan and the v1 findings.
 | `hindcast.py` | Aurora 1.5 hindcasts at every station → benchmark point forecasts (resumable, shardable) |
 | `calibrate.py` | The calibration floor: per-station ridge MOS on any model's forecasts (pooled at held-out stations) |
 | `aifs_hindcast.py` | ECMWF AIFS Single 1.1 hindcasts (ERA5 → N320, 6-hourly leads); own env `.venv-aifs` (`slurm/aifs_setup.sh`) |
+| `e2s_hindcast.py` | Models 3–5 through NVIDIA Earth2Studio: FourCastNet SFNO, Pangu-Weather 6 h, FuXi (ERA5 0.25°, 6-hourly leads; FuXi's relative humidity and 6 h precipitation derived from ERA5); own env `.venv-e2s` (`slurm/e2s_setup.sh`) |
 | `nwp_baseline.py` | Operational baselines: NOAA HRRR (3 km) and GFS (0.25°) from dynamical.org Zarr, HRRR winds rotated to earth-relative |
 | `status.py` | One-command project state: forecasts done per model/split, sanity check (NaN, speed, direction error), obs coverage, fine-tune progress |
 | `report.py` | Leaderboard + figures (`reports/<split>/`): skill vs climatology, paired-bootstrap significance, season / lead / station-map figures |
 | `finetune_aurora.py` | LoRA fine-tune of Aurora 1.5 on training-station winds (push-forward, val early-stop, resumable) |
-| `slurm/` | FarmShare job scripts: `smoke.sbatch` (2 forecasts, timed), `hindcast.sbatch` (job array), `finetune.sbatch`, `nwp.sbatch` (CPU), `aifs_setup.sh` + `aifs_hindcast.sbatch`, `final.sbatch` (MOS for all + final reports) |
+| `slurm/` | FarmShare job scripts: `smoke.sbatch` (2 forecasts, timed), `hindcast.sbatch` (job array), `finetune.sbatch`, `nwp.sbatch` (CPU), `aifs_setup.sh` + `aifs_hindcast.sbatch`, `e2s_setup.sh` + `e2s_hindcast.sbatch` (`MODEL=sfno|pangu6|fuxi`), `final.sbatch` (MOS for all + final reports) |
 | `docs/NorCal_Wind_Primer.pdf` | Background primer on every concept in the project (sources in `docs/primer_src/`) |
 | `checks/` | Tests for each module |
 | `.reference/` | The original v1 Test 1–3 scripts, kept for reference |

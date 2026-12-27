@@ -1,0 +1,14 @@
+# Earth2Studio environment (.venv-e2s) for models 3-5: SFNO, Pangu6, FuXi.
+# Separate from Aurora's .venv (newer torch, onnxruntime-gpu). Built by
+# slurm/e2s_setup.sh.
+earth2studio[sfno,pangu,fuxi]==1.0.0
+# The "makani" on PyPI is an unrelated package with the same name: take
+# NVIDIA's from git, at the commit Earth2Studio 1.0.0 pins.
+makani @ git+https://github.com/NVIDIA/makani.git@b38fcb2799d7dbc146fa60459f3f9823394a8bf1
+# ERA5 from ARCO (a Zarr v3 store) and this project's own code
+gcsfs
+zarr>=3
+xarray
+scipy
+numpy
+pandas

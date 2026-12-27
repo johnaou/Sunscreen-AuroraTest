@@ -45,7 +45,7 @@ MARKER = {"climatology": "o", "climatology_nearest": "s", "persistence24": "D"}
 # One palette slot per forecast MODEL (at most 8, the palette's size). A
 # calibrated variant ("<model>_mos") shares its model's colour and is drawn
 # dashed with square markers, so "Aurora" and "Aurora + MOS" read as a pair.
-MODEL_ORDER = ["hrrr", "gfs", "aurora15", "aurora15_lora", "aifs11", "stormcast", "prithvi_wxc", "weathernext2"]
+MODEL_ORDER = ["hrrr", "gfs", "aurora15", "aurora15_lora", "aifs11", "sfno", "pangu6", "fuxi"]
 VARIANT_SUFFIXES = ("_mos",)
 DIVERGING = ("#1b64be", "#e4e4e4", "#d75a1a")  # better (blue) / no change / worse (orange)
 assert len(MODEL_ORDER) <= len(PALETTE), "every known model needs its own colour"
