@@ -19,8 +19,9 @@
 
 set -euo pipefail
 cd ~/norcal-windtune
-export EARTH2STUDIO_CACHE=${EARTH2STUDIO_CACHE:-/scratch/users/$USER/earth2studio}
-export NGC_CLI_ORG=${NGC_CLI_ORG:-no-org} NGC_CLI_TEAM=${NGC_CLI_TEAM:-no-team}
+source slurm/e2s_env.sh
+nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
+.venv-e2s/bin/python -c "import torch; print('torch', torch.__version__, 'CUDA available:', torch.cuda.is_available())"
 : "${MODEL:?set MODEL=sfno, pangu6 or fuxi}"
 
 echo "node $(hostname)   task ${SLURM_ARRAY_TASK_ID}/${SLURM_ARRAY_TASK_COUNT}   model $MODEL   split ${SPLIT:-val}   $(date -u)"
