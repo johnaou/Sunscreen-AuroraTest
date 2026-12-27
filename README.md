@@ -28,6 +28,7 @@ See [PROJECT_PLAN.md](PROJECT_PLAN.md) for the full plan and the v1 findings.
 | `hindcast.py` | Aurora 1.5 hindcasts at every station → benchmark point forecasts (resumable, shardable) |
 | `calibrate.py` | The calibration floor: per-station ridge MOS on any model's forecasts (pooled at held-out stations) |
 | `aifs_hindcast.py` | ECMWF AIFS Single 1.1 hindcasts (ERA5 → N320, 6-hourly leads); own env `.venv-aifs` (`slurm/aifs_setup.sh`) |
+| `conformal.py` | Conformal 90 % wind-speed intervals per model: calibrated on 2025, coverage and width checked on 2026 by station group and season; standard split rule and the DKW (PAC) rule of Liu-Schiaffini et al., PNAS 2026 |
 | `e2s_hindcast.py` | Models 3–5 through NVIDIA Earth2Studio: FourCastNet SFNO, Pangu-Weather 6 h, FuXi (ERA5 0.25°, 6-hourly leads; FuXi's relative humidity and 6 h precipitation derived from ERA5); own env `.venv-e2s` (`slurm/e2s_setup.sh`) |
 | `nwp_baseline.py` | Operational baselines: NOAA HRRR (3 km) and GFS (0.25°) from dynamical.org Zarr, HRRR winds rotated to earth-relative |
 | `status.py` | One-command project state: forecasts done per model/split, sanity check (NaN, speed, direction error), obs coverage, fine-tune progress |

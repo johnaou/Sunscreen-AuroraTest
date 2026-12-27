@@ -10,6 +10,8 @@
 #      reports/test_all     all models incl. the 6-hourly ones (AIFS, SFNO, Pangu,
 #                           FuXi): every model scored at leads 12, 18, 24, 30, 36 h
 #      reports/val          the 2025 year, untuned models (for reference)
+#    Both test reports also get conformal 90 % wind-speed intervals (conformal.py):
+#    calibrated on 2025, coverage checked on 2026 -> conformal.md, linked from README.md
 # Models not run yet are skipped with a note, so this can run at any stage.
 #SBATCH -J final
 #SBATCH -p normal
@@ -35,12 +37,15 @@ echo "== report: test, hourly models"
 $PY report.py "$F/aurora15/*/*.csv.gz" "$F/aurora15_lora/*/*.csv.gz" "$F/hrrr/*/*.csv.gz" "$F/gfs/*/*.csv.gz" \
     "$F/aurora15_mos.csv.gz" "$F/aurora15_lora_mos.csv.gz" "$F/hrrr_mos.csv.gz" "$F/gfs_mos.csv.gz" \
     $BASE --split test --out-dir reports/test_hourly
+$PY conformal.py "$F/aurora15/*/*.csv.gz" "$F/aurora15_lora/*/*.csv.gz" "$F/hrrr/*/*.csv.gz" "$F/gfs/*/*.csv.gz" \
+    $BASE --cal-split val --split test --out-dir reports/test_hourly || echo "conformal test_hourly FAILED"
 
 set -f  # pass the patterns below to report.py unexpanded
 echo "== report: test, all models (6-hourly leads)"
 M6="aifs11 sfno pangu6 fuxi"
 ALL=""; for m in aurora15 aurora15_lora $M6 hrrr gfs; do ALL="$ALL $F/$m/*/*.csv.gz $F/${m}_mos.csv.gz"; done
 $PY report.py $ALL $BASE --split test --out-dir reports/test_all
+$PY conformal.py $ALL $BASE --cal-split val --split test --out-dir reports/test_all || echo "conformal test_all FAILED"
 
 echo "== report: val, untuned"
 VAL=""; for m in aurora15 $M6 hrrr gfs; do VAL="$VAL $F/$m/*/*.csv.gz"; done
